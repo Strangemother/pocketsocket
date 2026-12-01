@@ -2,13 +2,14 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import {
-  copyFile, mkdir, mkdtemp, rm, symlink, writeFile
+  copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile
 } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import test from "node:test";
+import { runInNewContext } from "node:vm";
 
 const root = resolve(import.meta.dirname, "..");
 
@@ -24,6 +25,68 @@ async function until(check) {
   }
   throw new Error("Timed out waiting for condition");
 }
+
+test("example form posts text and reports relay failures", async () => {
+  const html = await readFile(resolve(root, "example/index.html"), "utf8");
+  const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+  const elements = Object.fromEntries(
+    ["connect", "status", "messages", "send", "message", "send-button",
+      "send-status"].map((id) => [id, {
+      value: "",
+      textContent: "",
+      disabled: false,
+      addEventListener(event, callback) {
+        this[event] = callback;
+      }
+    }])
+  );
+  let fetchImpl;
+  const document = {
+    querySelector(selector) {
+      return elements[selector.slice(1)];
+    }
+  };
+  runInNewContext(script, {
+    document,
+    fetch: (...args) => fetchImpl(...args)
+  });
+  let prevented = false;
+  const event = { preventDefault() { prevented = true; } };
+  elements.message.value = "Hello <world>";
+  fetchImpl = async (url, options) => {
+    assert.equal(url, "/message/post/");
+    assert.equal(options.method, "POST");
+    assert.equal(options.body, "Hello <world>");
+    assert.equal(elements["send-button"].disabled, true);
+    return { ok: true };
+  };
+  await elements.send.submit(event);
+  assert.equal(prevented, true);
+  assert.equal(elements.message.value, "");
+  assert.equal(elements["send-status"].textContent, "Sent to relay.");
+  assert.equal(elements["send-button"].disabled, false);
+
+  elements.message.value = "Keep this";
+  fetchImpl = async () => ({
+    ok: false, status: 502, text: async () => "Upstream unavailable"
+  });
+  await elements.send.submit(event);
+  assert.equal(elements.message.value, "Keep this");
+  assert.match(elements["send-status"].textContent, /Upstream unavailable/);
+  assert.equal(elements["send-button"].disabled, false);
+
+  fetchImpl = async () => { throw new Error("Network unavailable"); };
+  await elements.send.submit(event);
+  assert.match(elements["send-status"].textContent, /Network unavailable/);
+  assert.equal(elements.message.value, "Keep this");
+
+  fetchImpl = async () => {
+    elements.message.value = "Next message";
+    return { ok: true };
+  };
+  await elements.send.submit(event);
+  assert.equal(elements.message.value, "Next message");
+});
 
 test("HTTP relay serves files and forwards using both connection modes",
   async (t) => {

@@ -92,8 +92,10 @@ with its broadcast mode enabled:
 ./dist/pocketsocket-cli-release --run --broadcast
 ```
 
-Open `http://127.0.0.1:9393/`, connect the page to PocketSocket, and send a
-message to the relay:
+Open `http://127.0.0.1:9393/`, connect the page to PocketSocket, and use the
+send form to post a message to the relay. The form sends to the relay's
+configured WebSocket URL; the URL on the page controls the receiving
+connection independently. You can also send a message from a backend:
 
 ```bash
 curl -i --data-binary 'Hello from the backend' \
