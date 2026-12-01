@@ -1,3 +1,10 @@
+# HTTP Hop App
+
+> A tiny HTTP to WebSocket relay, allowing you to POST messages into your websocket server
+
+```
+./pocket_hop --host 127.0.0.1 --port 9393 --ws-url ws://localhost:9001/server/
+```
 
 A simple HTTP and WebSocket server using PocketSocket.
 Supports broadcasting messages to all clients.
