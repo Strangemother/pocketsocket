@@ -1,5 +1,6 @@
 import ../mummy, ../mummy/routers
 import std/strutils
+import broadcast
 import pocketsocketpkg/socket_tools
 import submodule
 import connection_context
@@ -46,4 +47,14 @@ proc indexHandler(request: Request) =
   request.respond(200, headers, getCachedLocalFileContents("./index.html"))
 
 
+proc broadcastHandler(request: Request) =
+  if request.body.len == 0:
+    request.respond(400, body = "Message body must not be empty")
+    return
+
+  discard broadcast.locked_send_all(TextMessage, request.body, 0'u64)
+  request.respond(204)
+
+
 router.get("/**", indexHandler)
+router.post("/api/broadcast", broadcastHandler)

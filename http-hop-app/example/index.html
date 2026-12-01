@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pocket Hop example</title>
+</head>
+<body>
+  <h1>Pocket Hop example</h1>
+  <p>Connect directly to the PocketSocket WebSocket server:</p>
+  <form id="connect">
+    <label>
+      WebSocket URL
+      <input id="url" value="ws://127.0.0.1:8090/ws/" size="35">
+    </label>
+    <button>Connect</button>
+  </form>
+  <p id="status">Not connected</p>
+  <ol id="messages"></ol>
+  <script>
+    const form = document.querySelector("#connect");
+    const status = document.querySelector("#status");
+    const messages = document.querySelector("#messages");
+    let socket;
+
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (socket) socket.close();
+      socket = new WebSocket(document.querySelector("#url").value);
+      socket.addEventListener("open", () => status.textContent = "Connected");
+      socket.addEventListener("close", () => status.textContent = "Closed");
+      socket.addEventListener("error", () => status.textContent = "Error");
+      socket.addEventListener("message", (event) => {
+        const item = document.createElement("li");
+        item.textContent = event.data;
+        messages.append(item);
+      });
+    });
+  </script>
+</body>
+</html>
