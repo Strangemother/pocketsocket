@@ -31,17 +31,21 @@
       gap: 0.25rem;
     }
 
-    input, button {
+    input, select, textarea, button {
       font: inherit;
       padding: 0.5rem;
       border: 1px solid #6b7280;
       border-radius: 0.3rem;
     }
 
-    input {
+    input, select, textarea {
       min-width: 0;
       background: #1f2937;
       color: inherit;
+    }
+
+    textarea {
+      resize: vertical;
     }
 
     button {
@@ -59,13 +63,54 @@
       opacity: 0.6;
     }
 
-    #messages {
+    #messages, #config-result {
       overflow-wrap: anywhere;
+    }
+
+    #config-result {
+      white-space: pre-wrap;
     }
   </style>
 </head>
 <body>
   <h1>Pocket Hop example</h1>
+  <h2>Relay configuration</h2>
+  <p>
+    Configure where the relay sends POSTed messages. Leave fields blank to
+    keep their current values.
+  </p>
+  <form id="config">
+    <label>
+      Relay WebSocket URL
+      <input id="config-url" placeholder="ws://127.0.0.1:8090/ws/">
+    </label>
+    <label>
+      Connection method
+      <select id="config-method">
+        <option value="">Keep current method</option>
+        <option value="on-demand">On demand</option>
+        <option value="keep-alive">Keep alive</option>
+      </select>
+    </label>
+    <label>
+      Additional configuration (JSON object, optional)
+      <textarea id="config-extra" rows="2"
+        placeholder='{"example": true}'></textarea>
+    </label>
+    <button id="config-button">Save configuration</button>
+  </form>
+  <p>
+    Named URL and method fields take precedence over additional JSON keys.
+    To clear the URL, submit <code>{"url": ""}</code> as additional JSON.
+  </p>
+  <div>
+    <button id="config-view" type="button">View configuration</button>
+    <button id="relay-connect" type="button">Connect relay</button>
+    <button id="relay-disconnect" type="button">Disconnect relay</button>
+  </div>
+  <p id="config-status" role="status"></p>
+  <pre id="config-result"></pre>
+  <h2>Receive messages</h2>
   <p>Connect directly to the PocketSocket WebSocket server:</p>
   <form id="connect">
     <label>
@@ -95,7 +140,75 @@
     const message = document.querySelector("#message");
     const sendButton = document.querySelector("#send-button");
     const sendStatus = document.querySelector("#send-status");
+    const configForm = document.querySelector("#config");
+    const configUrl = document.querySelector("#config-url");
+    const configMethod = document.querySelector("#config-method");
+    const configExtra = document.querySelector("#config-extra");
+    const configStatus = document.querySelector("#config-status");
+    const configResult = document.querySelector("#config-result");
+    const configButtons = [
+      document.querySelector("#config-button"),
+      document.querySelector("#config-view"),
+      document.querySelector("#relay-connect"),
+      document.querySelector("#relay-disconnect")
+    ];
     let socket;
+
+    async function configure(path, data) {
+      configButtons.forEach((button) => button.disabled = true);
+      configStatus.textContent = "Updating relay...";
+      try {
+        const response = await fetch(path, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(data)
+        });
+        if (!response.ok) {
+          const details = await response.text();
+          throw new Error(details || `HTTP ${response.status}`);
+        }
+        const config = await response.json();
+        configResult.textContent = JSON.stringify(config, null, 2);
+        configStatus.textContent = "Relay request succeeded.";
+      } catch (error) {
+        configStatus.textContent = `Relay request failed: ${error.message}`;
+        if (path === "/config/post/") {
+          configStatus.textContent += " The configuration may have changed.";
+        }
+        configResult.textContent = "";
+      } finally {
+        configButtons.forEach((button) => button.disabled = false);
+      }
+    }
+
+    configForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      let config;
+      try {
+        config = JSON.parse(configExtra.value || "{}");
+        if (!config || Array.isArray(config) || typeof config !== "object") {
+          throw new Error("Additional configuration must be a JSON object.");
+        }
+      } catch (error) {
+        configStatus.textContent = `Invalid configuration: ${error.message}`;
+        configResult.textContent = "";
+        return;
+      }
+      if (configUrl.value.trim()) config.url = configUrl.value.trim();
+      if (configMethod.value) config.method = configMethod.value;
+      return configure("/config/post/", config);
+    });
+
+    document.querySelector("#config-view").addEventListener("click", () => {
+      return configure("/config/post/", {});
+    });
+    document.querySelector("#relay-connect").addEventListener("click", () => {
+      return configure("/config/connect/", {});
+    });
+    const relayDisconnect = document.querySelector("#relay-disconnect");
+    relayDisconnect.addEventListener("click", () => {
+      return configure("/config/disconnect/", {});
+    });
 
     form.addEventListener("submit", (event) => {
       event.preventDefault();

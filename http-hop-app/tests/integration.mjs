@@ -26,12 +26,14 @@ async function until(check) {
   throw new Error("Timed out waiting for condition");
 }
 
-test("example form posts text and reports relay failures", async () => {
+async function examplePage() {
   const html = await readFile(resolve(root, "example/index.html"), "utf8");
   const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
   const elements = Object.fromEntries(
     ["connect", "status", "messages", "send", "message", "send-button",
-      "send-status"].map((id) => [id, {
+      "send-status", "config", "config-url", "config-method",
+      "config-extra", "config-button", "config-view", "relay-connect",
+      "relay-disconnect", "config-status", "config-result"].map((id) => [id, {
       value: "",
       textContent: "",
       disabled: false,
@@ -40,7 +42,7 @@ test("example form posts text and reports relay failures", async () => {
       }
     }])
   );
-  let fetchImpl;
+  const requests = { fetch: null };
   const document = {
     querySelector(selector) {
       return elements[selector.slice(1)];
@@ -48,12 +50,17 @@ test("example form posts text and reports relay failures", async () => {
   };
   runInNewContext(script, {
     document,
-    fetch: (...args) => fetchImpl(...args)
+    fetch: (...args) => requests.fetch(...args)
   });
+  return { elements, requests };
+}
+
+test("example form posts text and reports relay failures", async () => {
+  const { elements, requests } = await examplePage();
   let prevented = false;
   const event = { preventDefault() { prevented = true; } };
   elements.message.value = "Hello <world>";
-  fetchImpl = async (url, options) => {
+  requests.fetch = async (url, options) => {
     assert.equal(url, "/message/post/");
     assert.equal(options.method, "POST");
     assert.equal(options.body, "Hello <world>");
@@ -67,7 +74,7 @@ test("example form posts text and reports relay failures", async () => {
   assert.equal(elements["send-button"].disabled, false);
 
   elements.message.value = "Keep this";
-  fetchImpl = async () => ({
+  requests.fetch = async () => ({
     ok: false, status: 502, text: async () => "Upstream unavailable"
   });
   await elements.send.submit(event);
@@ -75,17 +82,72 @@ test("example form posts text and reports relay failures", async () => {
   assert.match(elements["send-status"].textContent, /Upstream unavailable/);
   assert.equal(elements["send-button"].disabled, false);
 
-  fetchImpl = async () => { throw new Error("Network unavailable"); };
+  requests.fetch = async () => { throw new Error("Network unavailable"); };
   await elements.send.submit(event);
   assert.match(elements["send-status"].textContent, /Network unavailable/);
   assert.equal(elements.message.value, "Keep this");
 
-  fetchImpl = async () => {
+  requests.fetch = async () => {
     elements.message.value = "Next message";
     return { ok: true };
   };
   await elements.send.submit(event);
   assert.equal(elements.message.value, "Next message");
+});
+
+test("example configures and controls the relay", async () => {
+  const { elements, requests } = await examplePage();
+  const calls = [];
+  requests.fetch = async (path, options) => {
+    calls.push({ path, ...options });
+    assert.equal(elements["config-button"].disabled, true);
+    return { ok: true, json: async () => JSON.parse(options.body) };
+  };
+  const event = { preventDefault() {} };
+  elements["config-url"].value = " ws://localhost:9001/server/ ";
+  elements["config-method"].value = "keep-alive";
+  elements["config-extra"].value = '{"name":"demo","method":"on-demand"}';
+  await elements.config.submit(event);
+  assert.equal(calls[0].path, "/config/post/");
+  assert.equal(calls[0].method, "POST");
+  assert.deepEqual(JSON.parse(calls[0].body), {
+    url: "ws://localhost:9001/server/",
+    method: "keep-alive",
+    name: "demo"
+  });
+  assert.match(elements["config-result"].textContent, /"name": "demo"/);
+  assert.equal(elements["config-button"].disabled, false);
+
+  elements["config-url"].value = "";
+  elements["config-method"].value = "";
+  elements["config-extra"].value = '{"url":""}';
+  await elements.config.submit(event);
+  assert.deepEqual(JSON.parse(calls[1].body), { url: "" });
+  elements["config-extra"].value = "[]";
+  await elements.config.submit(event);
+  assert.equal(calls.length, 2);
+  assert.match(elements["config-status"].textContent, /must be a JSON object/);
+  elements["config-extra"].value = "{";
+  await elements.config.submit(event);
+  assert.equal(calls.length, 2);
+  assert.match(elements["config-status"].textContent, /Invalid configuration/);
+
+  await elements["config-view"].click();
+  await elements["relay-connect"].click();
+  await elements["relay-disconnect"].click();
+  assert.deepEqual(calls.slice(2).map((call) => call.path), [
+    "/config/post/", "/config/connect/", "/config/disconnect/"
+  ]);
+  assert.ok(calls.slice(2).every((call) => call.body === "{}"));
+
+  requests.fetch = async () => ({
+    ok: false, status: 502, text: async () => "Upstream unavailable"
+  });
+  elements["config-extra"].value = "";
+  await elements.config.submit(event);
+  assert.match(elements["config-status"].textContent, /Upstream unavailable/);
+  assert.match(elements["config-status"].textContent, /may have changed/);
+  assert.equal(elements["config-button"].disabled, false);
 });
 
 test("HTTP relay serves files and forwards using both connection modes",
